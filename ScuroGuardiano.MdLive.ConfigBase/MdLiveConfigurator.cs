@@ -102,7 +102,48 @@ public class MdLiveConfigurator
             image.GetAttributes().AddPropertyIfNotExist("data-line", line);
         }
 
+        // Pod ostatnim blokiem nie ma już początku następnego, do którego podgląd mógłby interpolować.
+        // Bez końca bloku każda linia długiego akapitu na końcu dokumentu wypadałaby na jego początku.
+        if (document.LastChild is { } last)
+        {
+            var end = (LastLine(last) + 1).ToString(CultureInfo.InvariantCulture);
+            last.GetAttributes().AddPropertyIfNotExist("data-line-end", end);
+        }
+
         return Task.CompletedTask;
+    }
+
+    /// <summary>Last source line of a block, 0-based like <see cref="MarkdownObject.Line"/></summary>
+    private static int LastLine(Block block)
+    {
+        var line = block.Line;
+        switch (block)
+        {
+            case ContainerBlock { LastChild: { } child }:
+                line = Math.Max(line, LastLine(child));
+                break;
+            case LeafBlock leaf:
+                if (leaf.Lines.Count > 0)
+                {
+                    line = Math.Max(line, leaf.Lines.Lines[leaf.Lines.Count - 1].Line);
+                }
+
+                // Po parsowaniu inline'ów linie akapitu zostają tylko w inline'ach
+                if (leaf.Inline is { } inline)
+                {
+                    line = inline.Descendants<Inline>().Aggregate(line, (max, i) => Math.Max(max, i.Line));
+                }
+
+                // Zamykający płot bloku kodu to jeszcze jedna linia za treścią
+                if (leaf is FencedCodeBlock { ClosingFencedCharCount: > 0 })
+                {
+                    line++;
+                }
+
+                break;
+        }
+
+        return line;
     }
 
     /// <summary>

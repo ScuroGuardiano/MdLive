@@ -279,8 +279,11 @@ try {
     if (!node) {
       return { found: false };
     }
+    // Tylko szukany fragment: miękkie złamania linii skleja w jeden węzeł cały akapit
     const range = document.createRange();
-    range.selectNodeContents(node);
+    const at = node.data.indexOf(text);
+    range.setStart(node, at);
+    range.setEnd(node, at + text.length);
     const r = range.getBoundingClientRect();
     return { found: true, top: Math.round(r.top), bottom: Math.round(r.bottom), h: window.innerHeight };
   }, text);
@@ -302,6 +305,18 @@ try {
     await sleep(1000);
     const v = await visibleInPreview('Below big2 typed');
     check('image grows after the scroll: the typed text stays visible', v.found && v.top >= 0 && v.bottom <= v.h, JSON.stringify(v));
+
+    // Długi akapit na końcu dokumentu: pod nim nie ma już bloku, do którego można interpolować,
+    // a pisana (ostatnia) linia ma być widoczna, nie początek akapitu
+    await window.keyboard.press('Control+End');
+    const long = Array.from({ length: 40 }, (_, i) => `Line ${i} of the long last paragraph, with enough words to wrap.`).join('\n');
+    await window.keyboard.type(`\n\n${long}\nLast typed words`);
+    await sleep(2000);
+    const last = await visibleInPreview('Last typed words');
+    h = await cursorHeights();
+    const state = await frame.evaluate(() => ({ line: window.mdlive._line, position: window.mdlive._position, scrollY: Math.round(window.scrollY), max: document.documentElement.scrollHeight - window.innerHeight }));
+    check('long last paragraph: the typed line is visible in the preview', last.found && last.top >= 0 && last.bottom <= last.h,
+      `${JSON.stringify(last)}; ${show(h)}; ${JSON.stringify(state)}`);
   }
 
 
