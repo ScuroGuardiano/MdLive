@@ -76,7 +76,7 @@ public class MdLiveConfigurator
 
     /// <summary>
     /// <para>
-    /// Transforms Markdown document, by default adding <c>data-line</c> attributes do every <see cref="Block"/>
+    /// Transforms Markdown document, by default adding <c>data-line</c> attributes to every <see cref="Block"/> and image
     /// of <see cref="MarkdownDocument"/>
     /// </para>
     /// <para>
@@ -92,6 +92,14 @@ public class MdLiveConfigurator
             // Line liczone od 0, w edytorach od 1
             var line = (block.Line + 1).ToString(CultureInfo.InvariantCulture);
             block.GetAttributes().AddPropertyIfNotExist("data-line", line);
+        }
+
+        // Obrazek to jedna linia źródła i setki pikseli podglądu. Z własnym data-line podgląd wie, gdzie kończy się
+        // ta linia, a zaczyna następna (np. tekst pod obrazkiem w tym samym akapicie), zamiast zgadywać proporcjonalnie.
+        foreach (var image in document.Descendants<LinkInline>().Where(link => link.IsImage))
+        {
+            var line = (image.Line + 1).ToString(CultureInfo.InvariantCulture);
+            image.GetAttributes().AddPropertyIfNotExist("data-line", line);
         }
 
         return Task.CompletedTask;

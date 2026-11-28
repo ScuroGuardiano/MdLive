@@ -46,6 +46,9 @@ const anchorMode = process.env.MDLIVE_E2E_ANCHOR === 'top' ? 'top' : 'center';
 const followCursor = process.env.MDLIVE_E2E_NO_FOLLOW !== '1';
 mkdirSync(join(workspace, 'assets'), { recursive: true });
 writeFileSync(join(workspace, 'assets', 'tall.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#468"/></svg>');
+for (const name of ['big1', 'big2']) {
+  writeFileSync(join(workspace, 'assets', `${name}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1000"><rect width="600" height="1000" fill="#864"/></svg>');
+}
 const sections = Array.from({ length: 120 }, (_, i) =>
   `## Section ${i}\n\nParagraph ${i} with some text.\n` + (i % 10 === 5 ? '\n![tall](assets/tall.svg)\n' : '')).join('\n');
 writeFileSync(join(workspace, 'doc.md'), '# Hello VS Code\n\nFirst paragraph.\n\n' + sections);
@@ -259,6 +262,41 @@ try {
   e = await editorTopLine();
   p = await previewTopLine();
   check(`[${anchorMode}] scrolling after cursor moves aligns the ${anchorMode} line again`, Math.abs(p - e) <= 1.5, `editor ${e}, preview ${p.toFixed(1)}`);
+
+  // Zgłoszenie: dopisany obrazek, a pod nim pisany akapit. Pisany tekst ma być widoczny w podglądzie,
+  // także gdy obrazek doładowuje się już po przewinięciu i gdy tekst jest w tym samym akapicie co obrazek.
+  const visibleInPreview = (text) => frame.evaluate((text) => {
+    // Sam pisany tekst (węzeł tekstowy), nie cały akapit z obrazkiem
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode()) && !node.data.includes(text)) {}
+    if (!node) {
+      return { found: false };
+    }
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const r = range.getBoundingClientRect();
+    return { found: true, top: Math.round(r.top), bottom: Math.round(r.bottom), h: window.innerHeight };
+  }, text);
+  if (followCursor) {
+    for (const [name, image, gap] of [['blank line', 'big1', '\n\n'], ['same paragraph', 'big2', '\n']]) {
+      await window.mouse.click(editorBox.x + editorBox.width / 2, editorBox.y + editorBox.height * 0.6);
+      await window.keyboard.press('End');
+      const text = `Below ${image} typed`;
+      await window.keyboard.type(`\n\n![${image}](assets/${image}.svg)${gap}${text}`, { delay: 20 });
+      await sleep(2000);
+      const v = await visibleInPreview(text);
+      h = await cursorHeights();
+      check(`image then text (${name}): the typed text is visible in the preview`,
+        v.found && v.top >= 0 && v.bottom <= v.h, `${JSON.stringify(v)}; ${show(h)}`);
+    }
+
+    // Obrazek urósł już po przewinięciu (wolno się ładował), bez nowej treści i ruchu kursora
+    await frame.evaluate(() => { document.querySelector('img[src="assets/big2.svg"]').style.height = '1600px'; });
+    await sleep(1000);
+    const v = await visibleInPreview('Below big2 typed');
+    check('image grows after the scroll: the typed text stays visible', v.found && v.top >= 0 && v.bottom <= v.h, JSON.stringify(v));
+  }
 
 
   // Przeładowanie webview: iframe ładuje się od nowa bez tokenu, sesję trzyma tylko ciasteczko Partitioned
