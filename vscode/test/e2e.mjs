@@ -189,10 +189,16 @@ try {
   // po 900 px między górą a środkiem. Przy wyrównanej tylko górze lądowała na dole albo poza ekranem.
   if (anchorMode === 'center') {
     const middle = await editorTopLine();
-    const where = await frame.evaluate((line) => ({ y: window.mdlive.offsetOfLine(line) - window.scrollY, h: window.innerHeight }), middle);
-    // Środkowa połowa widoku: w obrębie obrazka jedna linia źródła to setki pikseli, a edytor nie ma pozycji między liniami
-    check('line in the middle of the editor is in the middle of the preview (tall images)', where.y >= where.h * 0.25 && where.y <= where.h * 0.75,
-      `line ${middle} at y=${Math.round(where.y)} of ${where.h}`);
+    const where = await frame.evaluate((line) => ({
+      from: window.mdlive.offsetOfLine(line - 1) - window.scrollY,
+      to: window.mdlive.offsetOfLine(line + 1) - window.scrollY,
+      h: window.innerHeight,
+    }), middle);
+    // Linie wokół środka edytora zachodzą na środkową połowę widoku. Numer linii z marginesu jest całkowity,
+    // a obrazek to jedna linia źródła i setki pikseli: środek edytora w linii obrazka to jakieś miejsce w obrazku,
+    // a linia pod nim zaczyna się dopiero pod jego dołem.
+    check('line in the middle of the editor is in the middle of the preview (tall images)', where.from <= where.h * 0.75 && where.to >= where.h * 0.25,
+      `lines ${middle - 1}..${middle + 1} at y=${Math.round(where.from)}..${Math.round(where.to)} of ${where.h}`);
   }
 
   // Podążanie za kursorem: linia z kursorem ma być w podglądzie na tej samej wysokości (0-1) co w edytorze.
