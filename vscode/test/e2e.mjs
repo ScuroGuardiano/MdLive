@@ -38,6 +38,11 @@ const settings = {
 };
 mkdirSync(join(root, 'user-data', 'User'), { recursive: true });
 writeFileSync(join(root, 'user-data', 'User', 'settings.json'), JSON.stringify(settings));
+// Ruch o linię źródła jak j/k w VSCodeVim (strzałki przy zawijaniu idą o wiersz ekranu)
+writeFileSync(join(root, 'user-data', 'User', 'keybindings.json'), JSON.stringify([
+  { key: 'ctrl+alt+j', command: 'cursorMove', args: { to: 'down', by: 'line' }, when: 'editorTextFocus' },
+  { key: 'ctrl+alt+k', command: 'cursorMove', args: { to: 'up', by: 'line' }, when: 'editorTextFocus' },
+]));
 
 mkdirSync(join(workspace, '.mdlive'), { recursive: true });
 // Długi dokument dla scroll sync: 120 sekcji po nagłówku i akapicie, co dziesiąta z obrazkiem 900 px
@@ -52,6 +57,10 @@ for (const name of ['big1', 'big2']) {
 const sections = Array.from({ length: 120 }, (_, i) =>
   `## Section ${i}\n\nParagraph ${i} with some text.\n` + (i % 10 === 5 ? '\n![tall](assets/tall.svg)\n' : '')).join('\n');
 writeFileSync(join(workspace, 'doc.md'), '# Hello VS Code\n\nFirst paragraph.\n\n' + sections);
+// Proza: akapit to jedna długa linia źródła, w edytorze zawinięta na kilka wierszy (markdown ma domyślnie wordWrap: on)
+const words = (n, seed) => Array.from({ length: n }, (_, i) => ['lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'adipiscing', 'elit'][(i * 7 + seed) % 8]).join(' ');
+writeFileSync(join(workspace, 'prose.md'), '# Prose\n\n' + Array.from({ length: 40 }, (_, i) =>
+  `## Part ${i}\n\n${words(40 + (i % 4) * 25, i)}.\n\n- short item ${i}\n- another item\n\n${words(15 + (i % 3) * 30, i + 3)}.\n`).join('\n'));
 writeFileSync(join(workspace, '.mdlive', 'style.css'), 'h1 { color: rgb(200, 0, 0); }');
 writeFileSync(join(workspace, '.mdlive', 'config.csx'), `
 public class TitleConfig(ILogger<MdLiveConfigurator> logger) : MdLiveConfigurator(logger)
@@ -202,15 +211,25 @@ try {
   }
 
   // Podążanie za kursorem: linia z kursorem ma być w podglądzie na tej samej wysokości (0-1) co w edytorze.
-  // Wysokość w edytorze z pikseli kursora, w podglądzie z offsetOfLine środka tej linii.
+  // Wysokość w edytorze z pikseli kursora, w podglądzie z offsetOfLine wiersza z kursorem (środek linii, gdy się nie zawija).
   const cursorHeights = async () => {
     const editor = await window.evaluate(() => {
       const root = document.querySelector('.editor-instance .monaco-editor');
       const box = root.getBoundingClientRect();
       const cursor = root.querySelector('.cursors-layer .cursor').getBoundingClientRect();
-      return { line: Number(root.querySelector('.line-numbers.active-line-number')?.textContent), at: (cursor.top + cursor.height / 2 - box.top) / box.height };
+      const line = Number(root.querySelector('.line-numbers.active-line-number')?.textContent);
+      // Zawinięta linia zajmuje kilka wierszy: w którym z nich jest kursor (od numeru tej linii do numeru następnej)
+      const tops = new Map([...root.querySelectorAll('.margin-view-overlays .line-numbers')].map((e) => [Number(e.textContent), e.getBoundingClientRect().top]));
+      let fraction = 0.5;
+      if (tops.has(line) && tops.has(line + 1)) {
+        const rows = Math.max(1, Math.round((tops.get(line + 1) - tops.get(line)) / cursor.height));
+        const row = Math.min(rows - 1, Math.max(0, Math.floor((cursor.top - tops.get(line)) / cursor.height + 0.01)));
+        fraction = (row + 0.5) / rows;
+      }
+      return { line, fraction, at: (cursor.top + cursor.height / 2 - box.top) / box.height };
     });
-    const preview = await frame.evaluate((line) => (window.mdlive.offsetOfLine(line + 0.5) - window.scrollY) / window.innerHeight, editor.line);
+    // W podglądzie ten sam kawałek linii: linie i wiersze rozkładają się na wysokość bloku
+    const preview = await frame.evaluate((line) => (window.mdlive.offsetOfLine(line) - window.scrollY) / window.innerHeight, editor.line + editor.fraction);
     return { line: editor.line, editor: editor.at, preview };
   };
   const show = (h) => `line ${h.line}: editor ${h.editor.toFixed(2)}, preview ${h.preview.toFixed(2)}`;
@@ -237,7 +256,8 @@ try {
     await sleep(800);
     h = await cursorHeights();
     if (followCursor) {
-      check(`${key} inside the view: the preview follows the cursor`, aligned(h) && (await editorTopLine()) === typedE, show(h));
+      const sent = await frame.evaluate(() => `sent ${window.mdlive._line?.toFixed(2)} @ ${window.mdlive._position.toFixed(2)}`);
+      check(`${key} inside the view: the preview follows the cursor`, aligned(h) && (await editorTopLine()) === typedE, `${show(h)}; ${sent}`);
     } else {
       const scrollNow = await frame.evaluate(() => window.scrollY);
       check(`mdlive.followCursor off: ${key} inside the view leaves the preview alone`, scrollNow === scrollBefore, `scrollY ${scrollBefore} -> ${scrollNow}`);
@@ -319,6 +339,59 @@ try {
       `${JSON.stringify(last)}; ${show(h)}; ${JSON.stringify(state)}`);
   }
 
+
+  // Proza z zawiniętymi liniami (akapit to jedna linia źródła na kilka wierszy): po kliknięciu wiersz z kursorem jest
+  // w podglądzie na tej samej wysokości co w edytorze. Przy ruchu o wiersz ekranu (strzałki) i o linię źródła (j/k
+  // w VSCodeVim) podgląd nigdy nie jedzie pod prąd, nawet kosztem wysokości: gdzie podgląd jest gęstszy od edytora,
+  // trzymanie tej samej wysokości wymagałoby przewijania w przeciwną stronę niż kursor. Wiersz zostaje blisko.
+  if (followCursor) {
+    await window.keyboard.press('Control+P');
+    await window.waitForSelector('.quick-input-widget input');
+    await window.keyboard.type('prose.md');
+    await sleep(800);
+    await window.keyboard.press('Enter');
+    await frame.waitForFunction(() => document.querySelector('h1')?.textContent === 'Prose', null, { timeout: 15000 }).catch(() => {});
+    await sleep(1500);
+    await window.mouse.move(editorBox.x + editorBox.width / 2, editorBox.y + editorBox.height / 2);
+    for (let i = 0; i < 5; i++) {
+      await window.mouse.wheel(0, 300);
+      await sleep(50);
+    }
+    await sleep(1000);
+    await window.mouse.click(editorBox.x + editorBox.width / 2, editorBox.y + editorBox.height * 0.3);
+    await sleep(800);
+    h = await cursorHeights();
+    check('prose: a clicked row of a wrapped paragraph is at the same height in the preview', aligned(h), show(h));
+    for (const [name, key, times] of [['ArrowDown', 'ArrowDown', 14], ['ArrowUp', 'ArrowUp', 8], ['j', 'Control+Alt+j', 6], ['k', 'Control+Alt+k', 4]]) {
+      const samples = [];
+      let prev = await cursorHeights();
+      let prevScroll = await frame.evaluate(() => window.scrollY);
+      for (let i = 0; i < times; i++) {
+        await window.keyboard.press(key);
+        await sleep(400);
+        const now = await cursorHeights();
+        const scroll = await frame.evaluate(() => window.scrollY);
+        samples.push({ e: now.editor, p: now.preview, line: now.line, cursorDy: now.editor - prev.editor, scrollDy: scroll - prevScroll });
+        prev = now;
+        prevScroll = scroll;
+      }
+      const worst = Math.max(...samples.map((s) => Math.abs(s.e - s.p)));
+      check(`prose (${name}): the cursor row stays near its height in the editor`, worst <= 0.2, `worst ${worst.toFixed(2)}`);
+      // Kursor w dół: podgląd stoi albo jedzie w dół (scrollY rośnie), nigdy odwrotnie; w górę na odwrót
+      const down = name === 'ArrowDown' || name === 'j';
+      const backwards = samples.filter((s) => (down ? s.scrollDy < -2 : s.scrollDy > 2));
+      check(`prose (${name}): the preview never scrolls against the cursor`, backwards.length === 0,
+        backwards.map((s) => `line ${s.line} scrollY ${Math.round(s.scrollDy)}`).join(', '));
+    }
+
+    // Z powrotem na doc.md, dalsze sprawdzenia go oczekują
+    await window.keyboard.press('Control+P');
+    await window.waitForSelector('.quick-input-widget input');
+    await window.keyboard.type('doc.md');
+    await sleep(800);
+    await window.keyboard.press('Enter');
+    await frame.waitForFunction(() => document.querySelector('h1')?.textContent === 'Hello VS Code', null, { timeout: 15000 }).catch(() => {});
+  }
 
   // Przeładowanie webview: iframe ładuje się od nowa bez tokenu, sesję trzyma tylko ciasteczko Partitioned
   await runCommand('Developer: Reload Webviews');

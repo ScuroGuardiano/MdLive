@@ -20,7 +20,7 @@ public class SourceLineTests
     {
         var html = await Render("# Title\n\nParagraph\n");
 
-        Assert.Contains("""<h1 id="title" data-line="1">""", html);
+        Assert.Contains("""<h1 id="title" data-line="1" data-line-end="1">""", html);
         Assert.Contains("""<p data-line="3" """, html);
     }
 
@@ -42,18 +42,19 @@ public class SourceLineTests
         Assert.Contains("""<img src="a.png" data-line="3" alt="a" />""", html);
     }
 
-    // Długi akapit na końcu dokumentu: podgląd interpoluje jego linie do dołu bloku, a nie stawia wszystkich na początku
+    // Koniec bloku: podgląd rozkłada linie (i wiersze zawiniętej linii) na wysokość bloku, a puste linie na odstęp
     [Theory]
     [InlineData("# Title\n\nFirst\nsecond\nthird\n\n\n", """<p data-line="3" data-line-end="5">""")]
     [InlineData("Intro\n\n- one\n- two\n  continued\n", """<ul data-line="3" data-line-end="5">""")]
     [InlineData("Intro\n\n```\na\nb\n```\n", """data-line="3" data-line-end="6">""")]
     [InlineData("Intro\n\n```\na\nb", """data-line="3" data-line-end="5">""")]
     [InlineData("Intro\n\n> quote\n> more\n", """<blockquote data-line="3" data-line-end="4">""")]
-    public async Task LastBlock_HasItsEndLine(string markdown, string expected)
+    [InlineData("A long paragraph on one line\n\nNext\n", """<p data-line="1" data-line-end="1">""")]
+    [InlineData("- one\n- two\n  continued\n\nAfter\n", """<li data-line="2" data-line-end="3">""")]
+    public async Task Blocks_HaveTheirEndLine(string markdown, string expected)
     {
         var html = await Render(markdown);
 
         Assert.Contains(expected, html);
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "data-line-end"));
     }
 }

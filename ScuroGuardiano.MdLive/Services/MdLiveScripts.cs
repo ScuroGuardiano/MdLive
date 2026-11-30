@@ -81,8 +81,9 @@ internal static class MdLiveScripts
                     if (el.tagName === "IMG") {
                         blocks.push({ line: line + 1, top: window.scrollY + rect.bottom, end: true });
                     }
-                    // Ostatni blok dokumentu: pod nim nie ma początku następnego, więc linie za jego końcem leżą przy jego dole.
-                    // Bez tego każda linia długiego akapitu na końcu wypadałaby na jego początku.
+                    // Koniec bloku: linia za nim zaczyna się pod jego dołem. Linie (i wiersze zawiniętej linii) bloku rozkładają się
+                    // na jego wysokość, a puste linie między blokami na odstęp. Bez tego akapit dzielił miejsce z odstępem pod nim,
+                    // a pod ostatnim blokiem dokumentu nie było do czego interpolować.
                     const end = parseInt(el.dataset.lineEnd, 10);
                     if (Number.isFinite(end) && end >= line) {
                         blocks.push({ line: end + 1, top: window.scrollY + rect.bottom, end: true });
@@ -169,6 +170,7 @@ internal static class MdLiveScripts
             // Środek albo kursor: różnice wysokości (obrazek to jedna linia źródła i setki pikseli) rozchodzą się
             // na brzegi, zamiast zbierać się pod wyrównaną górą.
             scrollToLine(line, position = 0) {
+                const previous = this._line;
                 this._line = line;
                 this._position = typeof position === "number" && Number.isFinite(position)
                     ? Math.min(1, Math.max(0, position))
@@ -176,10 +178,30 @@ internal static class MdLiveScripts
                 const anchor = this.offsetOfLine(line);
                 let top = anchor - this._anchorOffset();
                 // Linia przy dole (kursor w ostatnim wierszu edytora, pisanie na końcu dokumentu) cała na ekranie,
-                // z miejscem na jeszcze jedną linię tekstu. Edytor liczy wysokość w liniach źródła, a zawinięte linie
-                // i pusty obszar pod końcem dokumentu sprawiają, że wychodzi mu za nisko, nawet 1, czyli sama krawędź.
+                // z miejscem na jeszcze jedną linię tekstu. Wysokość od edytora jest przybliżona (API VS Code nie daje
+                // pikseli, zawinięcia linii są szacowane) i bywa za niska, nawet 1, czyli sama krawędź.
+                const room = this._lineHeight();
                 if (this._position > 0.5) {
-                    top = Math.max(top, anchor + this._lineHeight() - window.innerHeight);
+                    top = Math.max(top, anchor + room - window.innerHeight);
+                }
+
+                // Linia w górę nie przewija podglądu w dół i odwrotnie: przy przybliżonej wysokości ruch kursora o linię
+                // potrafił przesunąć treść w tę samą stronę co kursor. Wtedy podgląd stoi, chyba że linia wyszłaby za ekran.
+                // Tylko przy małych krokach (ruch o linię, Enter): skok (gg, G, inny dokument) idzie tam, gdzie wypada.
+                // Kierunek trzyma się chwilę po ruchu: edytor dociąga potem widok i ta sama linia przychodzi z inną wysokością.
+                const now = performance.now();
+                const step = previous === null ? Infinity : Math.abs(line - previous);
+                if (step > 0 && step <= 3) {
+                    this._direction = { sign: Math.sign(line - previous), until: now + 1000 };
+                } else if (step > 3) {
+                    this._direction = null;
+                }
+
+                const direction = this._direction && now < this._direction.until ? this._direction.sign : 0;
+                if (direction < 0 && top > window.scrollY) {
+                    top = Math.max(window.scrollY, anchor + room - window.innerHeight);
+                } else if (direction > 0 && top < window.scrollY) {
+                    top = Math.min(window.scrollY, anchor - room);
                 }
 
                 top = Math.max(0, Math.round(top));
@@ -201,6 +223,9 @@ internal static class MdLiveScripts
 
             // Ostatnia linia od edytora. Trzymamy ją na miejscu, dopóki użytkownik sam nie przewinie podglądu.
             _line: null,
+
+            // Kierunek ostatniego małego kroku linii (-1 w górę, 1 w dół) i do kiedy obowiązuje
+            _direction: null,
 
             // Układ zmienił się bez nowej treści (doładowany obrazek, font, rozmiar okna): linia od edytora wraca
             // na swoją wysokość. Nowy obrazek ma 0 px, kiedy liczymy przewinięcie, i dopiero potem spycha tekst w dół.
