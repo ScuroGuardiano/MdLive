@@ -118,7 +118,9 @@ The plugin talks to `mdlive serve` over stdio:
     middle of the screen (this plugin with `sync = "cursor"`),
   - `{"type":"scroll","line":120.5,"position":0.37}`, a source line (1-based, may be fractional) and where it
     is in the editor's height, from 0 (top) to 1 (bottom). The preview puts that line at the same height,
-    interpolating between blocks with `data-line`, and does it again after every content change. Instead of
+    interpolating between blocks and images with `data-line` (the line below an image starts at its bottom),
+    and does it again after every content change and whenever the layout changes (an image finished loading)
+    until the user scrolls the preview. Instead of
     `position` an editor can send `"anchor":"top"` (0, also the default) or `"anchor":"center"` (0.5).
     The middle, or the cursor's height, keeps what you look at in sync even when images, one source line each,
     are much taller in the preview than in the editor. Editors that follow their own scrolling (the VS Code

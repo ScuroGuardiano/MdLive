@@ -46,6 +46,9 @@ const anchorMode = process.env.MDLIVE_E2E_ANCHOR === 'top' ? 'top' : 'center';
 const followCursor = process.env.MDLIVE_E2E_NO_FOLLOW !== '1';
 mkdirSync(join(workspace, 'assets'), { recursive: true });
 writeFileSync(join(workspace, 'assets', 'tall.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#468"/></svg>');
+for (const name of ['big1', 'big2']) {
+  writeFileSync(join(workspace, 'assets', `${name}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1000"><rect width="600" height="1000" fill="#864"/></svg>');
+}
 const sections = Array.from({ length: 120 }, (_, i) =>
   `## Section ${i}\n\nParagraph ${i} with some text.\n` + (i % 10 === 5 ? '\n![tall](assets/tall.svg)\n' : '')).join('\n');
 writeFileSync(join(workspace, 'doc.md'), '# Hello VS Code\n\nFirst paragraph.\n\n' + sections);
@@ -186,10 +189,16 @@ try {
   // po 900 px między górą a środkiem. Przy wyrównanej tylko górze lądowała na dole albo poza ekranem.
   if (anchorMode === 'center') {
     const middle = await editorTopLine();
-    const where = await frame.evaluate((line) => ({ y: window.mdlive.offsetOfLine(line) - window.scrollY, h: window.innerHeight }), middle);
-    // Środkowa połowa widoku: w obrębie obrazka jedna linia źródła to setki pikseli, a edytor nie ma pozycji między liniami
-    check('line in the middle of the editor is in the middle of the preview (tall images)', where.y >= where.h * 0.25 && where.y <= where.h * 0.75,
-      `line ${middle} at y=${Math.round(where.y)} of ${where.h}`);
+    const where = await frame.evaluate((line) => ({
+      from: window.mdlive.offsetOfLine(line - 1) - window.scrollY,
+      to: window.mdlive.offsetOfLine(line + 1) - window.scrollY,
+      h: window.innerHeight,
+    }), middle);
+    // Linie wokół środka edytora zachodzą na środkową połowę widoku. Numer linii z marginesu jest całkowity,
+    // a obrazek to jedna linia źródła i setki pikseli: środek edytora w linii obrazka to jakieś miejsce w obrazku,
+    // a linia pod nim zaczyna się dopiero pod jego dołem.
+    check('line in the middle of the editor is in the middle of the preview (tall images)', where.from <= where.h * 0.75 && where.to >= where.h * 0.25,
+      `lines ${middle - 1}..${middle + 1} at y=${Math.round(where.from)}..${Math.round(where.to)} of ${where.h}`);
   }
 
   // Podążanie za kursorem: linia z kursorem ma być w podglądzie na tej samej wysokości (0-1) co w edytorze.
@@ -259,6 +268,41 @@ try {
   e = await editorTopLine();
   p = await previewTopLine();
   check(`[${anchorMode}] scrolling after cursor moves aligns the ${anchorMode} line again`, Math.abs(p - e) <= 1.5, `editor ${e}, preview ${p.toFixed(1)}`);
+
+  // Zgłoszenie: dopisany obrazek, a pod nim pisany akapit. Pisany tekst ma być widoczny w podglądzie,
+  // także gdy obrazek doładowuje się już po przewinięciu i gdy tekst jest w tym samym akapicie co obrazek.
+  const visibleInPreview = (text) => frame.evaluate((text) => {
+    // Sam pisany tekst (węzeł tekstowy), nie cały akapit z obrazkiem
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode()) && !node.data.includes(text)) {}
+    if (!node) {
+      return { found: false };
+    }
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const r = range.getBoundingClientRect();
+    return { found: true, top: Math.round(r.top), bottom: Math.round(r.bottom), h: window.innerHeight };
+  }, text);
+  if (followCursor) {
+    for (const [name, image, gap] of [['blank line', 'big1', '\n\n'], ['same paragraph', 'big2', '\n']]) {
+      await window.mouse.click(editorBox.x + editorBox.width / 2, editorBox.y + editorBox.height * 0.6);
+      await window.keyboard.press('End');
+      const text = `Below ${image} typed`;
+      await window.keyboard.type(`\n\n![${image}](assets/${image}.svg)${gap}${text}`, { delay: 20 });
+      await sleep(2000);
+      const v = await visibleInPreview(text);
+      h = await cursorHeights();
+      check(`image then text (${name}): the typed text is visible in the preview`,
+        v.found && v.top >= 0 && v.bottom <= v.h, `${JSON.stringify(v)}; ${show(h)}`);
+    }
+
+    // Obrazek urósł już po przewinięciu (wolno się ładował), bez nowej treści i ruchu kursora
+    await frame.evaluate(() => { document.querySelector('img[src="assets/big2.svg"]').style.height = '1600px'; });
+    await sleep(1000);
+    const v = await visibleInPreview('Below big2 typed');
+    check('image grows after the scroll: the typed text stays visible', v.found && v.top >= 0 && v.bottom <= v.h, JSON.stringify(v));
+  }
 
 
   // Przeładowanie webview: iframe ładuje się od nowa bez tokenu, sesję trzyma tylko ciasteczko Partitioned

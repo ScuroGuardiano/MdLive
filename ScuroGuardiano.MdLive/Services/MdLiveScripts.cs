@@ -24,6 +24,9 @@ internal static class MdLiveScripts
         """
         window.mdlive = {
             scrollTo(targetLine) {
+                // Pozycję trzyma teraz kursor (neovim, sync = "cursor"), nie linia od scroll sync
+                this._line = null;
+
                 // Blok, w którym stoi kursor: największy data-line <= linia kursora.
                 // Przy równych liniach (lista, jej element, akapit w nim) wygrywa ostatni,
                 // czyli najbardziej zagnieżdżony, bo querySelectorAll zwraca elementy w kolejności dokumentu.
@@ -73,10 +76,17 @@ internal static class MdLiveScripts
                         continue;
                     }
                     blocks.push({ line, top: window.scrollY + rect.top });
+                    // Obrazek: jedna linia źródła, setki pikseli. Następna linia (np. tekst pod nim w tym samym akapicie)
+                    // zaczyna się pod obrazkiem, a nie proporcjonalnie gdzieś w jego środku.
+                    if (el.tagName === "IMG") {
+                        blocks.push({ line: line + 1, top: window.scrollY + rect.bottom, image: true });
+                    }
                 }
 
                 blocks.sort((a, b) => a.line - b.line || a.top - b.top);
-                return blocks.filter((b, i) => i === 0 || b.line !== blocks[i - 1].line);
+                const unique = blocks.filter((b, i) => i === 0 || b.line !== blocks[i - 1].line);
+                // Dół obrazka niżej niż następny blok (np. obrazek z float) zepsułby kolejność, której wymaga interpolacja
+                return unique.filter((b, i) => !b.image || i + 1 >= unique.length || b.top <= unique[i + 1].top);
             },
 
             // Linia źródła -> pozycja na stronie, z interpolacją między sąsiednimi blokami.
@@ -153,6 +163,7 @@ internal static class MdLiveScripts
             // Środek albo kursor: różnice wysokości (obrazek to jedna linia źródła i setki pikseli) rozchodzą się
             // na brzegi, zamiast zbierać się pod wyrównaną górą.
             scrollToLine(line, position = 0) {
+                this._line = line;
                 this._position = typeof position === "number" && Number.isFinite(position)
                     ? Math.min(1, Math.max(0, position))
                     : position === "center" ? 0.5 : 0;
@@ -164,18 +175,49 @@ internal static class MdLiveScripts
                 // Własne przewinięcie nie może wrócić do edytora jako przewinięcie użytkownika
                 this._suppressUntil = performance.now() + 150;
                 window.scrollTo({ top, behavior: "instant" });
+            },
+
+            // Ostatnia linia od edytora. Trzymamy ją na miejscu, dopóki użytkownik sam nie przewinie podglądu.
+            _line: null,
+
+            // Układ zmienił się bez nowej treści (doładowany obrazek, font, rozmiar okna): linia od edytora wraca
+            // na swoją wysokość. Nowy obrazek ma 0 px, kiedy liczymy przewinięcie, i dopiero potem spycha tekst w dół.
+            _relayout() {
+                if (this._line !== null) {
+                    this.scrollToLine(this._line, this._position);
+                }
             }
         };
 
-        // Podgląd osadzony w edytorze (np. webview VS Code): przewinięcia użytkownika idą do ramki nadrzędnej,
-        // która przekazuje je edytorowi. W zwykłej karcie przeglądarki nie ma komu ich wysłać.
         (() => {
-            if (window.parent === window) {
-                return;
-            }
+            let scheduled = false;
+            const relayout = () => {
+                if (!scheduled) {
+                    scheduled = true;
+                    requestAnimationFrame(() => {
+                        scheduled = false;
+                        window.mdlive._relayout();
+                    });
+                }
+            };
 
-            // Tylko przewinięcia od użytkownika. Zmiana treści w trakcie pisania też przesuwa stronę
-            // (i zdarzenie scroll wygląda tak samo), a odesłanie tego do edytora szarpałoby nim przy każdym znaku.
+            // load nie bubbluje, ale przechodzi przez capture
+            document.addEventListener("load", relayout, { capture: true });
+            // Skrypt jest w <head>, body jeszcze nie ma
+            const observe = () => new ResizeObserver(relayout).observe(document.body);
+            if (document.body) {
+                observe();
+            } else {
+                document.addEventListener("DOMContentLoaded", observe, { once: true });
+            }
+        })();
+
+        // Przewinięcia od użytkownika. Zmiana treści w trakcie pisania też przesuwa stronę (i zdarzenie scroll wygląda
+        // tak samo), dlatego liczy się tylko scroll tuż po kółku, dotyku, klawiszu albo z wciśniętym przyciskiem.
+        // Taki scroll przejmuje pozycję od edytora, a w podglądzie osadzonym w edytorze (np. webview VS Code)
+        // idzie też do ramki nadrzędnej, która przekazuje go edytorowi.
+        (() => {
+            const embedded = window.parent !== window;
             let lastInput = -Infinity;
             let pointerDown = false;
             const markInput = () => { lastInput = performance.now(); };
@@ -189,7 +231,13 @@ internal static class MdLiveScripts
             let scheduled = false;
             window.addEventListener("scroll", () => {
                 const now = performance.now();
-                if (now < window.mdlive._suppressUntil || (!pointerDown && now - lastInput > 500) || scheduled) {
+                if (now < window.mdlive._suppressUntil || (!pointerDown && now - lastInput > 500)) {
+                    return;
+                }
+
+                // Doładowany obrazek nie cofa już podglądu do linii od edytora
+                window.mdlive._line = null;
+                if (!embedded || scheduled) {
                     return;
                 }
 
