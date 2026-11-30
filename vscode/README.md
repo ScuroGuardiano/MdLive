@@ -28,7 +28,10 @@ the built-in Markdown preview, set `mdlive.scrollAnchor` to `top`.
 
 **The preview follows the cursor.** Moving the cursor (arrow keys, Vim motions with VSCodeVim, typing, clicking)
 puts the cursor line at the same height in the preview as in the editor, also while it moves inside the visible
-part of the editor, which doesn't scroll anything. Scrolling without moving the cursor goes back to aligning the
+part of the editor, which doesn't scroll anything. With word wrap (on for Markdown by default) it is the row of a
+wrapped line the cursor is on; VS Code doesn't tell extensions where it wraps, so the extension works the wrapping
+width out from what scrolling shows. The preview never scrolls against the cursor: where it is denser than the
+editor, the line stays close to its height instead. Scrolling without moving the cursor goes back to aligning the
 middle (or the top). Set `mdlive.followCursor` to `false` to sync only on scrolling. The exact height needs mdlive
 1.4.0 or newer; older versions put the line at the top or in the middle of the preview, whichever is closer.
 

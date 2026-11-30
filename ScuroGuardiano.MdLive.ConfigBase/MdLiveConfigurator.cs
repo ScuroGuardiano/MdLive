@@ -76,7 +76,7 @@ public class MdLiveConfigurator
 
     /// <summary>
     /// <para>
-    /// Transforms Markdown document, by default adding <c>data-line</c> attributes to every <see cref="Block"/> and image
+    /// Transforms Markdown document, by default adding <c>data-line</c> (and <c>data-line-end</c>) attributes to every <see cref="Block"/>, and <c>data-line</c> to every image
     /// of <see cref="MarkdownDocument"/>
     /// </para>
     /// <para>
@@ -92,6 +92,10 @@ public class MdLiveConfigurator
             // Line liczone od 0, w edytorach od 1
             var line = (block.Line + 1).ToString(CultureInfo.InvariantCulture);
             block.GetAttributes().AddPropertyIfNotExist("data-line", line);
+            // I ostatnia linia: podgląd wie, gdzie blok się kończy, więc linie zawiniętego akapitu rozkłada na jego
+            // wysokość, a puste linie między blokami na odstęp między nimi, zamiast zgadywać z początku następnego
+            var end = (LastLine(block) + 1).ToString(CultureInfo.InvariantCulture);
+            block.GetAttributes().AddPropertyIfNotExist("data-line-end", end);
         }
 
         // Obrazek to jedna linia źródła i setki pikseli podglądu. Z własnym data-line podgląd wie, gdzie kończy się
@@ -100,14 +104,6 @@ public class MdLiveConfigurator
         {
             var line = (image.Line + 1).ToString(CultureInfo.InvariantCulture);
             image.GetAttributes().AddPropertyIfNotExist("data-line", line);
-        }
-
-        // Pod ostatnim blokiem nie ma już początku następnego, do którego podgląd mógłby interpolować.
-        // Bez końca bloku każda linia długiego akapitu na końcu dokumentu wypadałaby na jego początku.
-        if (document.LastChild is { } last)
-        {
-            var end = (LastLine(last) + 1).ToString(CultureInfo.InvariantCulture);
-            last.GetAttributes().AddPropertyIfNotExist("data-line-end", end);
         }
 
         return Task.CompletedTask;

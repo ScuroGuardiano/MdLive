@@ -118,9 +118,12 @@ The plugin talks to `mdlive serve` over stdio:
     middle of the screen (this plugin with `sync = "cursor"`),
   - `{"type":"scroll","line":120.5,"position":0.37}`, a source line (1-based, may be fractional) and where it
     is in the editor's height, from 0 (top) to 1 (bottom). The preview puts that line at the same height,
-    interpolating between blocks and images with `data-line` (the line below an image starts at its bottom;
-    the last block also has `data-line-end`, so lines of a long last paragraph reach down to its bottom).
-    A line in the lower half keeps room for one more line of text below it. The preview does it again after
+    interpolating between the starts and ends of blocks (`data-line`, `data-line-end`) and images (the line below
+    an image starts at its bottom), so lines of a block, and parts of a wrapped line, spread over its height and blank
+    lines over the gap between blocks. A line in the lower half keeps room for one more line of text below it.
+    After a small step (up to 3 lines) the preview does not scroll against its direction for a second: a line
+    moving up never scrolls the preview down and vice versa, unless it would leave the screen. The preview does it
+    again after
     every content change and whenever the layout changes (an image finished loading), until the user scrolls
     the preview. Instead of
     `position` an editor can send `"anchor":"top"` (0, also the default) or `"anchor":"center"` (0.5).
