@@ -52,15 +52,6 @@ function visibleSpan(visibleRanges: readonly vscode.Range[]): { first: number; s
   return { first: first.start.line, span: Math.max(1, last.end.line - first.start.line) };
 }
 
-/**
- * Linia źródła (1-based, ułamkowa) na danej wysokości edytora: 0 to góra, 0.5 środek, 1 dół.
- * Ta sama definicja w obie strony: przy wysyłaniu do podglądu i przy sprawdzaniu, gdzie wylądował revealRange.
- */
-function lineAt(visibleRanges: readonly vscode.Range[], position: number): number | undefined {
-  const visible = visibleSpan(visibleRanges);
-  return visible && visible.first + position * visible.span + 1;
-}
-
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 /** Ile po ruchu kursora zmiana widocznego zakresu (albo kursora po przewinięciu) uchodzi za jego skutek. */
@@ -84,6 +75,8 @@ export class PreviewSession implements vscode.Disposable {
   private follow: "cursor" | "view" = "view";
   private lastCursorMoveAt = 0;
   private lastViewScrollAt = 0;
+  /** Wysokość okna edytora w liniach, zmierzona, gdy widok nie dochodził do końca dokumentu (zobacz visibleSpan). */
+  private viewportLines: number | undefined;
   private disposed = false;
 
   private readonly sendContentThrottled = throttled(() => this.sendContent(false), () => this.throttleMs());
@@ -256,8 +249,37 @@ export class PreviewSession implements vscode.Disposable {
    * Co wysłać do podglądu: po ruchu kursora jego linia na tej wysokości, na której jest w edytorze (środek linii),
    * a po przewinięciu linia na wysokości z mdlive.scrollAnchor. Undefined, gdy nie ma czego wysyłać.
    */
+  /**
+   * Widoczny zakres edytora: pierwsza linia (0-based) i wysokość okna w liniach. Na końcu dokumentu visibleRanges
+   * kończą się na ostatniej linii, a pod nią edytor ma jeszcze pusty obszar (editor.scrollBeyondLastLine).
+   * Liczba linii do ostatniej jest wtedy mniejsza niż okno i kursor przy końcu wychodził na sam dół (position 1),
+   * a pisana linia w podglądzie pod jego dolną krawędź. Wtedy bierzemy wysokość okna zmierzoną wcześniej.
+   */
+  private visibleSpan(visibleRanges: readonly vscode.Range[]): { first: number; span: number } | undefined {
+    const visible = visibleSpan(visibleRanges);
+    if (!visible) {
+      return undefined;
+    }
+
+    if (visibleRanges[visibleRanges.length - 1].end.line < this.document.lineCount - 1) {
+      this.viewportLines = visible.span;
+      return visible;
+    }
+
+    return { first: visible.first, span: Math.max(visible.span, this.viewportLines ?? 0) };
+  }
+
+  /**
+   * Linia źródła (1-based, ułamkowa) na danej wysokości edytora: 0 to góra, 0.5 środek, 1 dół.
+   * Ta sama definicja w obie strony: przy wysyłaniu do podglądu i przy sprawdzaniu, gdzie wylądował revealRange.
+   */
+  private lineAt(visibleRanges: readonly vscode.Range[], position: number): number | undefined {
+    const visible = this.visibleSpan(visibleRanges);
+    return visible && visible.first + position * visible.span + 1;
+  }
+
   private scrollTarget(editor: vscode.TextEditor): { line: number; position: number } | undefined {
-    const visible = visibleSpan(editor.visibleRanges);
+    const visible = this.visibleSpan(editor.visibleRanges);
     if (!visible) {
       return undefined;
     }
@@ -323,7 +345,7 @@ export class PreviewSession implements vscode.Disposable {
 
   /** Górna linia (1-based), przy której `line` wypada na wysokości `position` przy obecnej wysokości edytora. */
   private topLineFor(editor: vscode.TextEditor, line: number, position: number): number {
-    const span = visibleSpan(editor.visibleRanges)?.span ?? 0;
+    const span = this.visibleSpan(editor.visibleRanges)?.span ?? 0;
     return clamp(Math.round(line - position * span), 1, this.document.lineCount);
   }
 
@@ -343,7 +365,7 @@ export class PreviewSession implements vscode.Disposable {
    */
   private correctReveal(editor: vscode.TextEditor, visibleRanges: readonly vscode.Range[]): void {
     const reveal = this.revealing;
-    const current = reveal && lineAt(visibleRanges, reveal.position);
+    const current = reveal && this.lineAt(visibleRanges, reveal.position);
     if (!reveal || current === undefined) {
       return;
     }

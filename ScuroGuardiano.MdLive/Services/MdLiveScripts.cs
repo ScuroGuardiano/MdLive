@@ -79,14 +79,20 @@ internal static class MdLiveScripts
                     // Obrazek: jedna linia źródła, setki pikseli. Następna linia (np. tekst pod nim w tym samym akapicie)
                     // zaczyna się pod obrazkiem, a nie proporcjonalnie gdzieś w jego środku.
                     if (el.tagName === "IMG") {
-                        blocks.push({ line: line + 1, top: window.scrollY + rect.bottom, image: true });
+                        blocks.push({ line: line + 1, top: window.scrollY + rect.bottom, end: true });
+                    }
+                    // Ostatni blok dokumentu: pod nim nie ma początku następnego, więc linie za jego końcem leżą przy jego dole.
+                    // Bez tego każda linia długiego akapitu na końcu wypadałaby na jego początku.
+                    const end = parseInt(el.dataset.lineEnd, 10);
+                    if (Number.isFinite(end) && end >= line) {
+                        blocks.push({ line: end + 1, top: window.scrollY + rect.bottom, end: true });
                     }
                 }
 
                 blocks.sort((a, b) => a.line - b.line || a.top - b.top);
                 const unique = blocks.filter((b, i) => i === 0 || b.line !== blocks[i - 1].line);
-                // Dół obrazka niżej niż następny blok (np. obrazek z float) zepsułby kolejność, której wymaga interpolacja
-                return unique.filter((b, i) => !b.image || i + 1 >= unique.length || b.top <= unique[i + 1].top);
+                // Dół obrazka albo bloku niżej niż następny punkt (np. obrazek z float) zepsułby kolejność, której wymaga interpolacja
+                return unique.filter((b, i) => !b.end || i + 1 >= unique.length || b.top <= unique[i + 1].top);
             },
 
             // Linia źródła -> pozycja na stronie, z interpolacją między sąsiednimi blokami.
@@ -167,7 +173,16 @@ internal static class MdLiveScripts
                 this._position = typeof position === "number" && Number.isFinite(position)
                     ? Math.min(1, Math.max(0, position))
                     : position === "center" ? 0.5 : 0;
-                const top = Math.max(0, Math.round(this.offsetOfLine(line) - this._anchorOffset()));
+                const anchor = this.offsetOfLine(line);
+                let top = anchor - this._anchorOffset();
+                // Linia przy dole (kursor w ostatnim wierszu edytora, pisanie na końcu dokumentu) cała na ekranie,
+                // z miejscem na jeszcze jedną linię tekstu. Edytor liczy wysokość w liniach źródła, a zawinięte linie
+                // i pusty obszar pod końcem dokumentu sprawiają, że wychodzi mu za nisko, nawet 1, czyli sama krawędź.
+                if (this._position > 0.5) {
+                    top = Math.max(top, anchor + this._lineHeight() - window.innerHeight);
+                }
+
+                top = Math.max(0, Math.round(top));
                 if (Math.abs(top - window.scrollY) < 1) {
                     return;
                 }
@@ -175,6 +190,13 @@ internal static class MdLiveScripts
                 // Własne przewinięcie nie może wrócić do edytora jako przewinięcie użytkownika
                 this._suppressUntil = performance.now() + 150;
                 window.scrollTo({ top, behavior: "instant" });
+            },
+
+            // Wysokość linii tekstu w podglądzie (line-height: normal to mniej więcej 1.2 wielkości fontu)
+            _lineHeight() {
+                const style = getComputedStyle(document.body);
+                const lineHeight = parseFloat(style.lineHeight);
+                return Number.isFinite(lineHeight) ? lineHeight : (parseFloat(style.fontSize) || 16) * 1.2;
             },
 
             // Ostatnia linia od edytora. Trzymamy ją na miejscu, dopóki użytkownik sam nie przewinie podglądu.
